@@ -235,6 +235,7 @@
   .badge-penalty { background: var(--red-bg); color: var(--red-text); }
   .badge-reward { background: var(--green-bg); color: var(--green-text); }
   .badge-new { background: var(--purple-bg); color: var(--purple-text); font-size: 10px; padding: 1px 6px; margin-left: 4px; }
+  .badge-note { background: var(--blue-bg); color: var(--blue-text); }
 
   .score-pill {
     display: inline-block;
@@ -307,6 +308,7 @@
     transition: border .15s;
   }
   .form-input:focus, .form-select:focus, .form-textarea:focus { border-color: var(--accent); }
+  .form-input:disabled { opacity: .45; cursor: not-allowed; }
   .form-select option { background: var(--bg3); }
   .form-textarea { height: 80px; resize: vertical; }
   .modal-footer { display: flex; gap: 10px; justify-content: flex-end; margin-top: 20px; }
@@ -610,6 +612,7 @@
               <option value="all">전체</option>
               <option value="벌점">벌점</option>
               <option value="상점">상점</option>
+              <option value="그외">그외</option>
             </select>
             <select class="filter-select" id="hist-year" onchange="renderHistory()">
               <option value="all">전체 연도</option>
@@ -648,9 +651,10 @@
       </div>
       <div class="form-group">
         <label class="form-label">유형 <span class="required">*</span></label>
-        <select class="form-select" id="f-type">
+        <select class="form-select" id="f-type" onchange="toggleScoreField('f-type','f-score')">
           <option value="벌점">벌점</option>
           <option value="상점">상점</option>
+          <option value="그외">그외 (점수 없음)</option>
         </select>
       </div>
       <div class="form-group">
@@ -781,9 +785,10 @@
       </div>
       <div class="form-group">
         <label class="form-label">유형</label>
-        <select class="form-select" id="e-type">
+        <select class="form-select" id="e-type" onchange="toggleScoreField('e-type','e-score')">
           <option value="벌점">벌점</option>
           <option value="상점">상점</option>
+          <option value="그외">그외 (점수 없음)</option>
         </select>
       </div>
       <div class="form-group">
@@ -1405,11 +1410,28 @@ function addNewMember() {
   renderDashboard();
 }
 
+// ── "그외" 유형 헬퍼 (점수 없이 기록만 남김) ──
+function toggleScoreField(typeId, scoreId) {
+  const t = document.getElementById(typeId).value;
+  const s = document.getElementById(scoreId);
+  if (t === '그외') { s.value = 0; s.disabled = true; }
+  else { s.disabled = false; if (!parseInt(s.value)) s.value = 1; }
+}
+function readScore(type, scoreId) {
+  return type === '그외' ? 0 : (parseInt(document.getElementById(scoreId).value) || 1);
+}
+function typeBadge(t) {
+  const c = t === '벌점' ? 'badge-penalty' : t === '상점' ? 'badge-reward' : 'badge-note';
+  return `<span class="badge ${c}">${t}</span>`;
+}
+function scoreText(r) { return r.type === '그외' ? '—' : r.score + '점'; }
+
 function getScores() {
   const s = {};
   records.forEach(r => {
     if (!s[r.name]) s[r.name] = {penalty:0, reward:0};
-    r.type === '벌점' ? s[r.name].penalty += r.score : s[r.name].reward += r.score;
+    if (r.type === '벌점') s[r.name].penalty += r.score;
+    else if (r.type === '상점') s[r.name].reward += r.score;
   });
   return s;
 }
@@ -1471,7 +1493,7 @@ function renderMetrics() {
   document.getElementById('metrics-row').innerHTML = `
     <div class="metric"><div class="metric-label">벌점 누계</div><div class="metric-val red">${totalPen}</div><div class="metric-sub">${labelSuffix}</div></div>
     <div class="metric"><div class="metric-label">상점 누계</div><div class="metric-val green">${totalRew}</div><div class="metric-sub">${labelSuffix}</div></div>
-    <div class="metric"><div class="metric-label">발생 건수</div><div class="metric-val amber">${filtered.length}</div><div class="metric-sub">${labelSuffix}</div></div>
+    <div class="metric"><div class="metric-label">발생 건수</div><div class="metric-val amber">${filtered.filter(r=>r.type!=='그외').length}</div><div class="metric-sub">${labelSuffix}</div></div>
     <div class="metric"><div class="metric-label">주의 인원</div><div class="metric-val">${warnCount}</div><div class="metric-sub">명 · 100점 미만 (전체 누계)</div></div>
   `;
 }
@@ -1537,8 +1559,8 @@ function renderRecent() {
       <td class="mono" style="color:var(--text2);font-size:12px">${r.date}</td>
       <td style="font-weight:500">${r.name}</td>
       <td style="color:var(--text2)">${r.pos}</td>
-      <td><span class="badge ${r.type==='벌점'?'badge-penalty':'badge-reward'}">${r.type}</span></td>
-      <td class="mono" style="font-weight:500">${r.score}점</td>
+      <td>${typeBadge(r.type)}</td>
+      <td class="mono" style="font-weight:500">${scoreText(r)}</td>
       <td class="truncate" style="color:var(--text2);font-size:12px" title="${r.reason}">${r.reason}</td>
     </tr>`).join('')
     : '<tr><td colspan="6" style="text-align:center;color:var(--text3);padding:24px">해당 조건의 이력이 없습니다</td></tr>';
@@ -1616,8 +1638,8 @@ function renderHistory() {
           <td class="mono" style="color:var(--text2);font-size:12px">${r.date}</td>
           <td style="font-weight:500">${r.name}</td>
           <td style="color:var(--text2)">${r.pos}</td>
-          <td><span class="badge ${r.type==='벌점'?'badge-penalty':'badge-reward'}">${r.type}</span></td>
-          <td class="mono" style="font-weight:500">${r.score}점</td>
+          <td>${typeBadge(r.type)}</td>
+          <td class="mono" style="font-weight:500">${scoreText(r)}</td>
           <td class="truncate" style="color:var(--text2);font-size:12px" title="${r.reason}">${r.reason}</td>
           <td><button class="btn btn-sm" onclick="openEditModal(${idx})">✏️ 수정</button></td>
         </tr>`;
@@ -1637,6 +1659,7 @@ function openEditModal(idx) {
   document.getElementById('e-date').value = r.date;
   document.getElementById('e-year').value = r.year;
   document.getElementById('e-reason').value = r.reason;
+  toggleScoreField('e-type', 'e-score');
   document.getElementById('edit-modal').classList.add('open');
 }
 
@@ -1645,7 +1668,7 @@ function saveEdit() {
   const name = document.getElementById('e-name').value.trim();
   const pos = document.getElementById('e-pos').value;
   const type = document.getElementById('e-type').value;
-  const score = parseInt(document.getElementById('e-score').value) || 1;
+  const score = readScore(type, 'e-score');
   const date = document.getElementById('e-date').value;
   const year = parseInt(document.getElementById('e-year').value) || new Date().getFullYear();
   const reason = document.getElementById('e-reason').value.trim();
@@ -1680,7 +1703,10 @@ function switchPage(name, el) {
   if (name === 'dashboard') requestAnimationFrame(() => setTimeout(renderDashboard, 50));
 }
 
-function openAddModal() { document.getElementById('add-modal').classList.add('open'); }
+function openAddModal() {
+  toggleScoreField('f-type', 'f-score');
+  document.getElementById('add-modal').classList.add('open');
+}
 function closeModal(id) { document.getElementById(id).classList.remove('open'); }
 
 document.getElementById('f-name').addEventListener('change', function() {
@@ -1692,7 +1718,7 @@ function addRecord() {
   const name = document.getElementById('f-name').value.trim();
   const pos = document.getElementById('f-pos').value;
   const type = document.getElementById('f-type').value;
-  const score = parseInt(document.getElementById('f-score').value) || 1;
+  const score = readScore(type, 'f-score');
   const date = document.getElementById('f-date').value;
   const year = parseInt(document.getElementById('f-year').value) || new Date().getFullYear();
   const reason = document.getElementById('f-reason').value.trim();
@@ -1736,8 +1762,8 @@ function openPersonModal(name, pos, id) {
         return `<tr>
           <td class="mono" style="color:var(--text3);font-size:12px">${r.year}</td>
           <td class="mono" style="color:var(--text2);font-size:12px">${r.date}</td>
-          <td><span class="badge ${r.type==='벌점'?'badge-penalty':'badge-reward'}">${r.type}</span></td>
-          <td class="mono" style="font-weight:500">${r.score}점</td>
+          <td>${typeBadge(r.type)}</td>
+          <td class="mono" style="font-weight:500">${scoreText(r)}</td>
           <td style="color:var(--text2);font-size:12px">${r.reason}</td>
           <td><button class="btn btn-sm" onclick="closeModal('person-modal');openEditModal(${idx})">✏️ 수정</button></td>
         </tr>`;
