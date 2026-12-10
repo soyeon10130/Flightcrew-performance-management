@@ -1666,12 +1666,9 @@ function addRecord() {
 }
 
 function deleteMember(idx, name) {
-  if (!confirm(`${name} 승무원을 명부에서 삭제하시겠습니까?\n(해당 승무원의 이력도 함께 삭제됩니다)`)) return;
+  if (!confirm(`${name} 승무원을 명부에서 삭제하시겠습니까?\n(명부에서만 제외되며, 기존 상벌 이력은 보존됩니다)`)) return;
   memberBase.splice(idx, 1);
   memberBase.forEach((m, i) => m.no = i + 1);
-  for (let i = records.length - 1; i >= 0; i--) {
-    if (records[i].name === name) records.splice(i, 1);
-  }
   updateNameList();
   saveState();
   renderDashboard(); renderMembers(); renderHistory();
