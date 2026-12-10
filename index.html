@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>에어프레미아 운항승무원 상벌점 관리</title>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.108.0/dist/umd/supabase.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <style>
   :root {
     --bg: #0f1117;
@@ -467,9 +469,6 @@
     <div class="lock-icon">🔒</div>
     <div class="lock-title">에어프레미아 운항승무원 상벌점 관리</div>
     <div class="lock-sub">CREW MGMT SYS · 로그인</div>
-    <input class="lock-input" type="email" id="login-email" placeholder="이메일" autocomplete="username"
-           style="letter-spacing:normal;font-size:14px;text-align:left"
-           onkeydown="if(event.key==='Enter'){document.getElementById('login-pw').focus();}">
     <input class="lock-input" type="password" id="login-pw" placeholder="비밀번호" autocomplete="current-password"
            style="letter-spacing:normal;font-size:14px;text-align:left"
            onkeydown="if(event.key==='Enter')tryLogin()">
@@ -478,6 +477,16 @@
   </div>
 </div>
 
+<div id="password-modal" class="modal-overlay">
+  <div class="modal">
+    <div class="modal-title">로그인 비밀번호 변경</div>
+    <input class="form-input" id="current-password" type="password" placeholder="현재 비밀번호" autocomplete="current-password">
+    <input class="form-input" id="new-password" type="password" placeholder="새 비밀번호 (6자 이상)" autocomplete="new-password">
+    <input class="form-input" id="confirm-password" type="password" placeholder="새 비밀번호 확인" autocomplete="new-password">
+    <div class="lock-error" id="password-error"></div>
+    <div class="modal-footer"><button class="btn btn-ghost" onclick="closeModal('password-modal')">취소</button><button class="btn-primary" onclick="changePassword()">변경</button></div>
+  </div>
+</div>
 <div id="toast" class="toast"></div>
 
 <div class="shell" id="main-shell" style="display:none">
@@ -505,6 +514,7 @@
         <button class="add-btn-reset" style="flex:1" onclick="document.getElementById('import-file').click()">⤒ 백업 불러오기</button>
       </div>
       <button class="add-btn-reset" onclick="resetState()">↺ 기본 데이터로 초기화</button>
+      <button class="add-btn-reset" onclick="openPasswordModal()">비밀번호 변경</button>
       <button class="add-btn-reset" onclick="doLogout()">⤷ 로그아웃</button>
       <input type="file" id="import-file" accept="application/json,.json" style="display:none" onchange="importData(this)">
       <div id="storage-status" style="font-size:10px;color:var(--text3);text-align:center;font-family:'DM Mono',monospace;min-height:14px"></div>
@@ -817,115 +827,84 @@
 </div>
 
 <script>
-// ── Supabase 인증 ──
-var sbClient = null;
-var sbLibOk = (typeof supabase !== 'undefined' && supabase && supabase.createClient);
-
-function initSbClient() {
-  if (sbClient) return sbClient;
-  if (!sbLibOk) return null;
-  try {
-    sbClient = supabase.createClient(SB_URL, SB_KEY, {
-      auth: { persistSession: true, autoRefreshToken: true, storageKey: 'crew_sb_auth' }
-    });
-  } catch (e) {
-    console.error('[상벌점] Supabase 클라이언트 생성 실패:', e);
-    sbClient = null;
-  }
-  return sbClient;
+// ── Firebase 로그인 ──
+var AUTH_EMAIL = 'sy.jeong@airpremia.com';
+var FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyD9TK_54hPcZ_qXtj8c-53esDb4_FagofQ',
+  authDomain: 'flight-crew-performance-manage.firebaseapp.com',
+  projectId: 'flight-crew-performance-manage',
+  storageBucket: 'flight-crew-performance-manage.firebasestorage.app',
+  messagingSenderId: '426609538910',
+  appId: '1:426609538910:web:54e1e231c8dc6bb7dbc1cf'
+};
+var firebaseApp = firebase.initializeApp(FIREBASE_CONFIG);
+var auth = firebaseApp.auth();
+var db = firebaseApp.firestore();
+auth.setPersistence(firebase.auth.Auth.Persistence.NONE).catch(function(e){ console.error('[상벌점] 로그인 지속 설정 실패:', e); });
+function checkLoginReady(){ return !!auth; }
+function tryLogin(){
+  var pw=document.getElementById('login-pw').value||'';
+  var err=document.getElementById('lock-error');
+  var btn=document.getElementById('login-btn');
+  if(!pw){err.textContent='비밀번호를 입력하세요.';return;}
+  btn.disabled=true;btn.textContent='확인 중…';err.textContent='';
+  auth.signInWithEmailAndPassword(AUTH_EMAIL,pw).then(function(){
+    document.getElementById('login-pw').value='';
+    enterApp();
+  }).catch(function(e){
+    console.error('[상벌점] 로그인 실패:',e);
+    err.textContent='로그인 실패: 비밀번호를 확인하세요.';
+  }).finally(function(){btn.disabled=false;btn.textContent='로그인';});
 }
-
-function checkLoginReady() {
-  var err = document.getElementById('lock-error');
-  if (!sbLibOk) {
-    err.style.color = 'var(--amber-text)';
-    err.textContent = '인증 모듈을 불러오지 못했습니다. 사내망에서 외부 접속이 막혔을 수 있습니다.';
-    document.getElementById('login-btn').disabled = true;
-    document.getElementById('login-btn').style.opacity = '0.5';
-    console.warn('[상벌점] supabase-js 라이브러리 로드 실패 (CDN 차단 의심).');
-    return false;
-  }
-  return true;
-}
-
-function tryLogin() {
-  if (!checkLoginReady()) return;
-  var email = (document.getElementById('login-email').value || '').trim();
-  var pw = document.getElementById('login-pw').value || '';
-  var err = document.getElementById('lock-error');
-  err.style.color = 'var(--red-text)';
-  if (!email || !pw) { err.textContent = '이메일과 비밀번호를 입력하세요.'; return; }
-
-  var btn = document.getElementById('login-btn');
-  btn.disabled = true; btn.textContent = '로그인 중…';
-  err.textContent = '';
-
-  var client = initSbClient();
-  if (!client) { err.textContent = '인증 모듈 오류. 새로고침 후 다시 시도하세요.'; btn.disabled=false; btn.textContent='로그인'; return; }
-
-  client.auth.signInWithPassword({ email: email, password: pw })
-    .then(function(res){
-      if (res.error) {
-        console.warn('[상벌점] 로그인 실패:', res.error.message);
-        err.textContent = '로그인 실패: 이메일 또는 비밀번호를 확인하세요.';
-        btn.disabled = false; btn.textContent = '로그인';
-        document.getElementById('login-pw').value = '';
-        return;
-      }
-      enterApp();
-    })
-    .catch(function(e){
-      console.error('[상벌점] 로그인 오류:', e);
-      err.textContent = '로그인 중 오류가 발생했습니다. 네트워크를 확인하세요.';
-      btn.disabled = false; btn.textContent = '로그인';
-    });
-}
-
-function enterApp() {
-  const ls = document.getElementById('lock-screen');
-  ls.style.transition = 'opacity .3s'; ls.style.opacity = '0';
-  setTimeout(() => {
-    ls.style.display = 'none';
-    document.getElementById('main-shell').style.display = 'flex';
-    setStorageStatus(SB_OK ? '☁ 클라우드 불러오는 중…' : '불러오는 중…', 'var(--text3)');
-    cloudLoad().then(function(cloudOk){
+function enterApp(){
+  var ls=document.getElementById('lock-screen');
+  ls.style.transition='opacity .3s';ls.style.opacity='0';
+  setTimeout(function(){
+    ls.style.display='none';
+    document.getElementById('main-shell').style.display='flex';
+    setStorageStatus('☁ 클라우드 불러오는 중…','var(--text3)');
+    cloudLoad().then(function(ok){
       updateNameList();
-      requestAnimationFrame(() => setTimeout(() => {
+      requestAnimationFrame(function(){setTimeout(function(){
         renderDashboard();
-        if (document.getElementById('page-members').classList.contains('active')) renderMembers();
-        if (document.getElementById('page-history').classList.contains('active')) renderHistory();
-      }, 80));
-      if (!SB_OK) {
-        setStorageStatus(LS_OK ? (_hadSaved ? '✓ 로컬 데이터 불러옴' : '자동저장 활성') : '⚠ 자동저장 불가 · 백업 사용', LS_OK ? 'var(--text3)' : 'var(--amber-text)');
-      } else if (cloudOk) {
-        setStorageStatus('☁ 클라우드 데이터 불러옴', 'var(--green-text)');
-      } else {
-        setStorageStatus('⚠ 클라우드 연결 실패 · 로컬 표시 중', 'var(--amber-text)');
-      }
+        if(document.getElementById('page-members').classList.contains('active'))renderMembers();
+        if(document.getElementById('page-history').classList.contains('active'))renderHistory();
+      },80);});
+      setStorageStatus(ok?'☁ 클라우드 데이터 불러옴':'⚠ 공유 데이터 없음 · 백업을 가져오세요',ok?'var(--green-text)':'var(--amber-text)');
     });
-  }, 300);
+  },300);
 }
-
-function doLogout() {
-  if (!confirm('로그아웃하시겠습니까?')) return;
-  var client = initSbClient();
-  if (client) { client.auth.signOut().finally(function(){ location.reload(); }); }
-  else { location.reload(); }
+function doLogout(){
+  if(!confirm('로그아웃하시겠습니까?'))return;
+  auth.signOut().finally(function(){location.reload();});
 }
-
-window.addEventListener('load', function(){
-  checkLoginReady();
-  var client = initSbClient();
-  if (!client) { document.getElementById('login-email').focus(); return; }
-  client.auth.getSession().then(function(res){
-    if (res && res.data && res.data.session) {
-      enterApp();
-    } else {
-      document.getElementById('login-email').focus();
-    }
-  }).catch(function(){
-    document.getElementById('login-email').focus();
+function openPasswordModal(){
+  ['current-password','new-password','confirm-password'].forEach(function(id){document.getElementById(id).value='';});
+  document.getElementById('password-error').textContent='';
+  document.getElementById('password-modal').classList.add('open');
+}
+function changePassword(){
+  var current=document.getElementById('current-password').value;
+  var next=document.getElementById('new-password').value;
+  var confirmNext=document.getElementById('confirm-password').value;
+  var err=document.getElementById('password-error');
+  if(!current||!next){err.textContent='현재 비밀번호와 새 비밀번호를 입력하세요.';return;}
+  if(next.length<6){err.textContent='새 비밀번호는 6자 이상이어야 합니다.';return;}
+  if(next!==confirmNext){err.textContent='새 비밀번호가 서로 다릅니다.';return;}
+  var user=auth.currentUser;
+  var credential=firebase.auth.EmailAuthProvider.credential(AUTH_EMAIL,current);
+  user.reauthenticateWithCredential(credential).then(function(){return user.updatePassword(next);}).then(function(){
+    showToast('비밀번호가 변경되었습니다');
+    closeModal('password-modal');
+    auth.signOut().then(function(){location.reload();});
+  }).catch(function(e){
+    console.error('[상벌점] 비밀번호 변경 실패:',e);
+    err.textContent=e.code==='auth/wrong-password'?'현재 비밀번호가 올바르지 않습니다.':'변경 실패: 다시 로그인한 뒤 시도하세요.';
   });
+}
+window.addEventListener('load',function(){
+  if(auth.currentUser){auth.signOut().finally(function(){document.getElementById('login-pw').focus();});}
+  else document.getElementById('login-pw').focus();
 });
 
 // ── 기본 데이터 (초기화용 원본) ──
@@ -969,79 +948,40 @@ const memberBaseDefault = [
   {no:171,pos:"부기장",name:"한유경",id:"P263021",joinYear:"2026",note:"",memo:""},{no:172,pos:"부기장",name:"한재훈",id:"P243026",joinYear:"2024",note:"",memo:""},{no:173,pos:"부기장",name:"한현재",id:"P253019",joinYear:"2025",note:"",memo:""},{no:174,pos:"부기장",name:"허노준",id:"P263008",joinYear:"2026",note:"",memo:""},{no:175,pos:"부기장",name:"허완",id:"P233049",joinYear:"2023",note:"",memo:""},{no:176,pos:"부기장",name:"현경원",id:"P253020",joinYear:"2025",note:"",memo:""},{no:177,pos:"부기장",name:"홍경수",id:"P253008",joinYear:"2025",note:"",memo:""},{no:178,pos:"부기장",name:"홍인식",id:"P233032",joinYear:"2023",note:"",memo:""},{no:179,pos:"부기장",name:"홍진영",id:"P223013",joinYear:"2022",note:"",memo:""},{no:180,pos:"부기장",name:"황성민",id:"P243019",joinYear:"2024",note:"",memo:""}
 ];
 
-// ── Supabase 클라우드 동기화 설정 ──
-var SB_URL = 'https://apwwbjkjeefpwajkpuxp.supabase.co';
-var SB_KEY = 'sb_publishable_TZYRnDeUPpbHagRnrpWWIA_nSaWoNQ5';
-var SB_ROW_ID = 'crew';
-var SB_TABLE = 'app_state';
-var SB_OK = !!(SB_URL && SB_KEY);
+// ── 분리된 Firebase 공유 저장소 ──
 var sbSaveTimer = null;
-
-function sbHeaders() {
-  return {
-    'apikey': SB_KEY,
-    'Authorization': 'Bearer ' + SB_KEY,
-    'Content-Type': 'application/json'
-  };
-}
-
-function cloudLoad() {
-  if (!SB_OK) return Promise.resolve(false);
-  var client = initSbClient();
-  if (!client) return Promise.resolve(false);
-  return client.from(SB_TABLE).select('data').eq('id', SB_ROW_ID).maybeSingle()
-    .then(function(res){
-      if (res.error) throw res.error;
-      var row = res.data;
-      if (row && row.data) {
-        var d = row.data;
-        if (Array.isArray(d.records) && Array.isArray(d.memberBase)) {
-          if (d.memberBase.length === 0) {
-            console.warn('[상벌점] 클라우드 명부가 비어 있어 화면 기본 데이터를 유지합니다.');
-            return false;
-          }
-          records = d.records;
-          memberBase.length = 0;
-          d.memberBase.forEach(function(m){ memberBase.push(m); });
-          return true;
-        }
+var cloudDocMissing = false;
+var cloudSeedAllowed = false;
+var cloudUnsubscribe = null;
+var sharedDoc = db.collection('crewMeritState').doc('current');
+function cloudLoad(){
+  return sharedDoc.get().then(function(snap){
+    if(!snap.exists){cloudDocMissing=true;return false;}
+    var d=snap.data();
+    if(!Array.isArray(d.records)||!Array.isArray(d.memberBase)||!d.memberBase.length)return false;
+    records=d.records;memberBase.length=0;d.memberBase.forEach(function(m){memberBase.push(m);});
+    if(cloudUnsubscribe)cloudUnsubscribe();
+    cloudUnsubscribe=sharedDoc.onSnapshot(function(ss){
+      if(!ss.exists)return;
+      var v=ss.data();
+      if(Array.isArray(v.records)&&Array.isArray(v.memberBase)&&v.memberBase.length){
+        records=v.records;memberBase.length=0;v.memberBase.forEach(function(m){memberBase.push(m);});
+        if(LS_OK)localStorage.setItem(LS_KEY,JSON.stringify({records:records,memberBase:memberBase}));
+        updateNameList();renderDashboard();
       }
-      return false;
-    })
-    .catch(function(e){ console.error('[상벌점] 클라우드 불러오기 실패:', e && e.message ? e.message : e); return false; });
+    },function(e){console.error('[상벌점] 실시간 공유 실패:',e);});
+    return true;
+  }).catch(function(e){console.error('[상벌점] 공유 데이터 불러오기 실패:',e);return false;});
 }
-
-function cloudSave() {
-  if (!SB_OK) return;
-  if (!Array.isArray(memberBase) || memberBase.length === 0) {
-    console.warn('[상벌점] 명부가 비어 있어 클라우드 저장을 건너뜁니다 (데이터 보호).');
-    setStorageStatus('⚠ 명부 비어있음 · 클라우드 저장 안 함', 'var(--amber-text)');
-    return;
-  }
-  var client = initSbClient();
-  if (!client) return;
+function cloudSave(){
+  if(!auth.currentUser||!Array.isArray(memberBase)||!memberBase.length)return;
+  if(cloudDocMissing&&!cloudSeedAllowed){setStorageStatus('⚠ 기존 공유 기록 없음 · 설정에서 백업 가져오기 후 동기화','var(--amber-text)');return;}
   clearTimeout(sbSaveTimer);
-  sbSaveTimer = setTimeout(function(){
-    client.from(SB_TABLE).upsert({
-      id: SB_ROW_ID,
-      data: { records: records, memberBase: memberBase },
-      updated_at: new Date().toISOString()
-    }, { onConflict: 'id' }).select('id')
-      .then(function(res){
-        if (res.error) throw res.error;
-        if (!res.data || res.data.length === 0) {
-          throw new Error('저장이 반영되지 않았습니다 (0행). 로그인 상태/정책을 확인하세요.');
-        }
-        var t = new Date();
-        var hh = String(t.getHours()).padStart(2,'0');
-        var mm = String(t.getMinutes()).padStart(2,'0');
-        setStorageStatus('☁ 클라우드 저장됨 ' + hh + ':' + mm, 'var(--green-text)');
-      })
-      .catch(function(e){
-        console.error('[상벌점] 클라우드 저장 실패:', e && e.message ? e.message : e);
-        setStorageStatus('⚠ 클라우드 저장 실패 · 로컬은 저장됨', 'var(--amber-text)');
-      });
-  }, 400);
+  sbSaveTimer=setTimeout(function(){
+    sharedDoc.set({records:records,memberBase:memberBase,updatedAt:firebase.firestore.FieldValue.serverTimestamp()})
+      .then(function(){cloudDocMissing=false;cloudSeedAllowed=false;cloudLoad();setStorageStatus('☁ 공유 저장됨 '+new Date().toLocaleTimeString(),'var(--green-text)');})
+      .catch(function(e){console.error('[상벌점] 공유 저장 실패:',e);setStorageStatus('⚠ 공유 저장 실패 · 이 기기에만 저장됨','var(--amber-text)');});
+  },400);
 }
 
 // ── localStorage 영속화 ──
@@ -1072,18 +1012,10 @@ function setStorageStatus(msg, color) {
 
 function saveState() {
   if (LS_OK) {
-    try {
-      localStorage.setItem(LS_KEY, JSON.stringify({ records: records, memberBase: memberBase }));
-      var t = new Date();
-      var hh = String(t.getHours()).padStart(2,'0');
-      var mm = String(t.getMinutes()).padStart(2,'0');
-      setStorageStatus((SB_OK ? '☁ ' : '✓ ') + '저장 중 ' + hh + ':' + mm, 'var(--text3)');
-    } catch (e) {
-      console.error('[상벌점] 로컬 저장 실패:', e);
-    }
-  } else if (!SB_OK) {
-    setStorageStatus('⚠ 자동저장 불가 · 백업 내보내기 사용', 'var(--amber-text)');
+    try { localStorage.setItem(LS_KEY, JSON.stringify({ records: records, memberBase: memberBase })); }
+    catch (e) { console.error('[상벌점] 로컬 저장 실패:', e); }
   }
+  setStorageStatus('저장 중…', 'var(--text3)');
   cloudSave();
 }
 
@@ -1095,6 +1027,7 @@ function loadState() {
     var data = JSON.parse(raw);
     if (data && Array.isArray(data.records) && Array.isArray(data.memberBase)) {
       records = data.records;
+      cloudSeedAllowed = true;
       memberBase.length = 0;
       data.memberBase.forEach(function(m){ memberBase.push(m); });
       return true;
@@ -1772,7 +1705,7 @@ function openPersonModal(name, pos, id) {
   document.getElementById('person-modal').classList.add('open');
 }
 
-['add-modal','person-modal','edit-modal','new-member-modal'].forEach(id => {
+['add-modal','person-modal','edit-modal','new-member-modal','password-modal'].forEach(id => {
   document.getElementById(id).addEventListener('click', function(e){ if(e.target===this) closeModal(id); });
 });
 
