@@ -1,0 +1,26 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSharedUser() {
+      return request.auth != null
+        && request.auth.token.email == 'sy.jeong@airpremia.com'
+        && request.auth.token.firebase.sign_in_provider == 'password';
+    }
+    function validSharedData() {
+      return request.resource.data.keys().hasOnly(['records', 'memberBase', 'updatedAt'])
+        && request.resource.data.records is list
+        && request.resource.data.memberBase is list
+        && request.resource.data.memberBase.size() > 0
+        && request.resource.data.records.size() <= 10000
+        && request.resource.data.memberBase.size() <= 5000;
+    }
+    match /crewMeritState/current {
+      allow read: if isSharedUser();
+      allow create, update: if isSharedUser() && validSharedData();
+      allow delete: if false;
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
